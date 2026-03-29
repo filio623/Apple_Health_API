@@ -183,6 +183,36 @@ def get_metrics_history(metric: str, limit_days: int = 30, db: Session = Depends
         ]
     }
 
+@app.get("/api/v1/metrics/{metric}/daily")
+def get_metrics_daily_rollup(metric: str, limit_days: int = 30, db: Session = Depends(get_db)):
+    """Agent access: Returns highly condensed daily aggregated averages/sums for LLM inference."""
+    allowed_metrics = ["steps", "active_calories", "body_weight", "heart_rate", "sleep"]
+    if metric not in allowed_metrics:
+        raise HTTPException(status_code=400, detail=f"Unsupported metric: {metric}")
+        
+    cutoff_time = datetime.now(timezone.utc) - timedelta(days=limit_days)
+    
+    # SQLite string slicing mapping YYYY-MM-DD
+    date_grp = func.substr(models.MetricSample.start_time, 1, 10).label('day')
+    
+    if metric in ['body_weight', 'heart_rate', 'sleep']:
+        agg_val = func.round(func.avg(models.MetricSample.value), 2)
+    else:
+        agg_val = func.sum(models.MetricSample.value)
+        
+    rollup = db.query(date_grp, agg_val.label('total')).filter(
+        models.MetricSample.metric_type == metric,
+        models.MetricSample.start_time >= cutoff_time
+    ).group_by(date_grp).order_by(date_grp.desc()).all()
+    
+    freshness = get_freshness_metadata(db, models.MetricSample, models.MetricSample.metric_type == metric)
+    
+    return {
+        "metric": metric,
+        "freshness": freshness,
+        "data": [{"date": row.day, "value": row.total} for row in rollup]
+    }
+
 @app.get("/api/v1/workouts")
 def get_recent_workouts(limit_days: int = 30, db: Session = Depends(get_db)):
     """Agent access: Returns list of recent workouts."""
@@ -215,6 +245,21 @@ def get_health_summary(days: int = 90, db: Session = Depends(get_db)):
     
     freshness = get_freshness_metadata(db)
     
+    sync_gap_hours = None
+    if freshness.get('last_synced_at'):
+        try:
+            # Safely handle native ISO formatting differences (+00:00 vs Z)
+            dt_str = freshness['last_synced_at'].replace('Z', '+00:00')
+            last_sync = datetime.fromisoformat(dt_str)
+            # Ensure we operate entirely in UTC bounds
+            now = datetime.now(timezone.utc)
+            if last_sync.tzinfo is None:
+                last_sync = last_sync.replace(tzinfo=timezone.utc)
+            gap = (now - last_sync).total_seconds() / 3600.0
+            sync_gap_hours = round(max(0, gap), 1)
+        except Exception:
+            pass
+    
     # Workouts summary
     workouts_logged = db.query(func.count(models.Workout.id)).filter(
         models.Workout.start_time >= cutoff_time
@@ -237,6 +282,10 @@ def get_health_summary(days: int = 90, db: Session = Depends(get_db)):
     return {
         "window_days": days,
         "freshness": freshness,
+        "quality": {
+            "sync_gap_hours": sync_gap_hours,
+            "is_stale": (sync_gap_hours is not None and sync_gap_hours > 24)
+        },
         "summary": {
             "average_daily_steps": average_daily_steps,
             "latest_body_weight": latest_weight[0] if latest_weight else None,
