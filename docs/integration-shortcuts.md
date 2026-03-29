@@ -1,4 +1,6 @@
 # Apple Shortcuts Health Exporter
+*Created: 2026-03-29 16:30 EDT*
+*Last Major Update: 2026-03-29 16:45 EDT*
 
 This guide establishes the primary, zero-cost, fully-automated sync path from your iPhone to the backend database using native iOS Apple Shortcuts.
 

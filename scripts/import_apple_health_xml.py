@@ -15,6 +15,15 @@ TYPE_MAP = {
     "HKCategoryTypeIdentifierSleepAnalysis": "sleep"
 }
 
+SLEEP_MAP = {
+    "HKCategoryValueSleepAnalysisInBed": 0.0,
+    "HKCategoryValueSleepAnalysisAsleep": 1.0,
+    "HKCategoryValueSleepAnalysisAwake": 2.0,
+    "HKCategoryValueSleepAnalysisAsleepCore": 3.0,
+    "HKCategoryValueSleepAnalysisAsleepDeep": 4.0,
+    "HKCategoryValueSleepAnalysisAsleepREM": 5.0
+}
+
 def parse_and_post(xml_path: str):
     print(f"Parsing {xml_path}...")
     batch = {"metrics": [], "workouts": []}
@@ -27,11 +36,16 @@ def parse_and_post(xml_path: str):
             apple_type = elem.get("type")
             if apple_type in TYPE_MAP:
                 metric_type = TYPE_MAP[apple_type]
-                try:
-                    value = float(elem.get("value"))
-                except (TypeError, ValueError):
-                    elem.clear()
-                    continue
+                raw_val = elem.get("value")
+                
+                if metric_type == "sleep":
+                    value = SLEEP_MAP.get(raw_val, 1.0)
+                else:
+                    try:
+                        value = float(raw_val)
+                    except (TypeError, ValueError):
+                        elem.clear()
+                        continue
                     
                 metric = {
                     "type": metric_type,
@@ -81,11 +95,8 @@ def parse_and_post(xml_path: str):
 
 def post_batch(batch: dict):
     print(f"Posting batch of {len(batch['metrics']) + len(batch['workouts'])} records...")
-    try:
-        resp = requests.post(API_URL, json=batch, timeout=10)
-        resp.raise_for_status()
-    except Exception as e:
-        print(f"Failed to post batch: {e}")
+    resp = requests.post(API_URL, json=batch, timeout=10)
+    resp.raise_for_status()
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
