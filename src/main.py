@@ -6,9 +6,6 @@ from typing import Dict, Any
 from . import models, schemas
 from .database import engine, get_db
 
-# Create SQLite tables on startup
-models.Base.metadata.create_all(bind=engine)
-
 app = FastAPI(
     title="Apple Health API Backend",
     description="Bridge server that persists exported iPhone HealthKit data and serves it to AI agents."
@@ -18,20 +15,28 @@ app = FastAPI(
 def ingest_health_data(payload: schemas.IngestionPayload, db: Session = Depends(get_db)):
     """Receives batched health data from the iOS exporter and normalizes it."""
     
-    # 1. Start an import batch
-    batch = models.ImportBatch(status='processing')
-    db.add(batch)
-    db.commit()
-    db.refresh(batch)
-    
+    # 1. Start an import batch and store the raw payload immediately
     try:
-        # 2. Store the raw payload exact cache
+        batch = models.ImportBatch(status='processing')
+        db.add(batch)
+        db.commit() # Get batch.id
+        db.refresh(batch)
+        
         raw = models.RawPayload(
             batch_id=batch.id, 
             payload=payload.model_dump_json()
         )
         db.add(raw)
+        db.commit() # Secure the raw payload so it survives any parsing rollbacks
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to bootstrap import batch: {str(e)}")
         
+    # 2. Main Processing Loop
+    try: 
+        # (This will be Phase 2 logic to process payload.metrics and payload.workouts
+        # comparing models.MetricSample.sync_hash)
+
         # TODO: Implement the deduplication and upsert loops for metrics and workouts 
         # (This will be Phase 2 logic to process payload.metrics and payload.workouts
         # comparing models.MetricSample.sync_hash)
@@ -43,9 +48,10 @@ def ingest_health_data(payload: schemas.IngestionPayload, db: Session = Depends(
         
     except Exception as e:
         db.rollback()
+        # Mark batch as failed, but we preserve the import batch record itself
         batch.status = 'failed'
         db.commit()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Parsing error: {str(e)}")
         
     return {"status": "success", "batch_id": batch.id, "records_processed": batch.record_count}
 
