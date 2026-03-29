@@ -132,8 +132,8 @@ def ingest_health_data(payload: schemas.IngestionPayload, db: Session = Depends(
 
 def get_freshness_metadata(db: Session, metric_model=None, metric_filter=None):
     """Helper to return how recent the data is."""
-    latest_batch = db.query(models.ImportBatch).filter(models.ImportBatch.status == 'success').order_by(models.ImportBatch.start_time.desc()).first()
-    last_synced_at = latest_batch.start_time if latest_batch else None
+    latest_batch = db.query(models.ImportBatch).filter(models.ImportBatch.status == 'success').order_by(models.ImportBatch.created_at.desc()).first()
+    last_synced_at = latest_batch.created_at if latest_batch else None
     
     last_sample_at = None
     if metric_model is not None:
@@ -141,10 +141,16 @@ def get_freshness_metadata(db: Session, metric_model=None, metric_filter=None):
         if metric_filter is not None:
             q = q.filter(metric_filter)
         last_sample_at = q.scalar()
+    else:
+        max_metric = db.query(func.max(models.MetricSample.end_time)).scalar()
+        max_workout = db.query(func.max(models.Workout.end_time)).scalar()
+        valid_times = [t for t in (max_metric, max_workout) if t]
+        if valid_times:
+            last_sample_at = max(valid_times)
             
     return {
         "last_synced_at": last_synced_at.isoformat() if last_synced_at else None,
-        "last_sample_at": last_sample_at.isoformat() if last_sample_at else None
+        "last_sample_at": last_sample_at.isoformat() if hasattr(last_sample_at, 'isoformat') else (str(last_sample_at) if last_sample_at else None)
     }
 
 @app.get("/api/v1/metrics/{metric}")
