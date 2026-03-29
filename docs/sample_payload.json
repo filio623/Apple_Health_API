@@ -1,0 +1,39 @@
+{
+  "metrics": [
+    {
+      "type": "steps",
+      "value": 2540,
+      "unit": "count",
+      "start_time": "2026-03-29T10:00:00Z",
+      "end_time": "2026-03-29T11:00:00Z",
+      "source": {
+        "name": "Apple Watch",
+        "device": "Watch7,1"
+      }
+    },
+    {
+      "type": "heart_rate",
+      "value": 68.5,
+      "unit": "count/min",
+      "start_time": "2026-03-29T10:05:00Z",
+      "end_time": "2026-03-29T10:05:05Z",
+      "source": {
+        "name": "Apple Watch",
+        "device": "Watch7,1"
+      }
+    }
+  ],
+  "workouts": [
+    {
+      "type": "running",
+      "duration_min": 45.2,
+      "total_energy_burned": 420.5,
+      "start_time": "2026-03-29T08:00:00Z",
+      "end_time": "2026-03-29T08:45:12Z",
+      "source": {
+        "name": "Apple Watch",
+        "device": "Watch7,1"
+      }
+    }
+  ]
+}
