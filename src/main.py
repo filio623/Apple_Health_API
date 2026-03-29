@@ -2,6 +2,8 @@ import json
 import hashlib
 from fastapi import FastAPI, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import func
+from datetime import datetime, timezone, timedelta
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from typing import Dict, Any
@@ -126,20 +128,112 @@ def ingest_health_data(payload: schemas.IngestionPayload, db: Session = Depends(
         
     return {"status": "success", "batch_id": batch.id, "records_processed": batch.record_count}
 
+# --- Phase 3 Agent Endpoints ---
+
+def get_freshness_metadata(db: Session, metric_model=None, metric_filter=None):
+    """Helper to return how recent the data is."""
+    latest_batch = db.query(models.ImportBatch).filter(models.ImportBatch.status == 'success').order_by(models.ImportBatch.start_time.desc()).first()
+    last_synced_at = latest_batch.start_time if latest_batch else None
+    
+    last_sample_at = None
+    if metric_model is not None:
+        q = db.query(func.max(metric_model.end_time))
+        if metric_filter is not None:
+            q = q.filter(metric_filter)
+        last_sample_at = q.scalar()
+            
+    return {
+        "last_synced_at": last_synced_at.isoformat() if last_synced_at else None,
+        "last_sample_at": last_sample_at.isoformat() if last_sample_at else None
+    }
+
 @app.get("/api/v1/metrics/{metric}")
-def get_metrics_history(metric: str, db: Session = Depends(get_db)):
+def get_metrics_history(metric: str, limit_days: int = 30, db: Session = Depends(get_db)):
     """Agent access: Returns normalized history for a given metric (e.g., steps)."""
-    # Placeholder for DB Query
-    return {"metric": metric, "message": "Query logic not yet implemented", "data": []}
+    allowed_metrics = ["steps", "active_calories", "body_weight", "heart_rate", "sleep"]
+    if metric not in allowed_metrics:
+        raise HTTPException(status_code=400, detail=f"Unsupported metric: {metric}")
+        
+    cutoff_time = datetime.now(timezone.utc) - timedelta(days=limit_days)
+    
+    samples = db.query(models.MetricSample).filter(
+        models.MetricSample.metric_type == metric,
+        models.MetricSample.start_time >= cutoff_time
+    ).order_by(models.MetricSample.start_time.desc()).all()
+    
+    freshness = get_freshness_metadata(db, models.MetricSample, models.MetricSample.metric_type == metric)
+    
+    return {
+        "metric": metric,
+        "freshness": freshness,
+        "data": [
+            {
+                "start_time": s.start_time.isoformat(),
+                "end_time": s.end_time.isoformat(),
+                "value": s.value,
+                "unit": s.unit,
+                "source_id": s.source_id
+            } for s in samples
+        ]
+    }
 
 @app.get("/api/v1/workouts")
-def get_recent_workouts(db: Session = Depends(get_db)):
+def get_recent_workouts(limit_days: int = 30, db: Session = Depends(get_db)):
     """Agent access: Returns list of recent workouts."""
-    # Placeholder for DB Query
-    return {"workouts": []}
+    cutoff_time = datetime.now(timezone.utc) - timedelta(days=limit_days)
+    
+    workouts = db.query(models.Workout).filter(
+        models.Workout.start_time >= cutoff_time
+    ).order_by(models.Workout.start_time.desc()).all()
+    
+    freshness = get_freshness_metadata(db, models.Workout)
+    
+    return {
+        "freshness": freshness,
+        "data": [
+            {
+                "workout_type": w.workout_type,
+                "duration_min": w.duration_min,
+                "total_energy_burned": w.total_energy_burned,
+                "start_time": w.start_time.isoformat(),
+                "end_time": w.end_time.isoformat(),
+                "source_id": w.source_id
+            } for w in workouts
+        ]
+    }
 
 @app.get("/api/v1/summary")
-def get_health_summary(window: str = "90d", db: Session = Depends(get_db)):
+def get_health_summary(days: int = 90, db: Session = Depends(get_db)):
     """Agent access: Returns aggregated trend data."""
-    # Placeholder for Aggregation Query
-    return {"window": window, "summary": "Not yet implemented"}
+    cutoff_time = datetime.now(timezone.utc) - timedelta(days=days)
+    
+    freshness = get_freshness_metadata(db)
+    
+    # Workouts summary
+    workouts_logged = db.query(func.count(models.Workout.id)).filter(
+        models.Workout.start_time >= cutoff_time
+    ).scalar() or 0
+    
+    # Latest weight
+    latest_weight = db.query(models.MetricSample.value).filter(
+        models.MetricSample.metric_type == "body_weight",
+        models.MetricSample.start_time >= cutoff_time
+    ).order_by(models.MetricSample.start_time.desc()).first()
+    
+    # Average daily steps
+    steps_total = db.query(func.sum(models.MetricSample.value)).filter(
+        models.MetricSample.metric_type == "steps",
+        models.MetricSample.start_time >= cutoff_time
+    ).scalar() or 0
+    
+    average_daily_steps = round(steps_total / days, 2) if days > 0 else 0
+    
+    return {
+        "window_days": days,
+        "freshness": freshness,
+        "summary": {
+            "average_daily_steps": average_daily_steps,
+            "latest_body_weight": latest_weight[0] if latest_weight else None,
+            "workouts_logged": workouts_logged
+        }
+    }
