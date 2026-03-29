@@ -1,0 +1,13 @@
+venv/
+
+*__pycache__
+
+.env
+
+health_data.db
+
+*.db
+
+*.sqlite
+
+*.sqlite3
