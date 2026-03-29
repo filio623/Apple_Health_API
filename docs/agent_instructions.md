@@ -7,7 +7,7 @@ When designing an AI Agent (e.g., using LangChain, OpenAI Function Calling, or M
 
 ### 1. Check Data Quality First
 **Rule:** Always begin analytical operations by calling `GET /api/v1/summary`.
-**Reason:** The response contains a `quality` dict (e.g., `sync_gap_hours`, `is_stale`). If `is_stale` is true, the agent must inform the user that the iPhone has not backed up recently before hallucinating health conclusions based on missing data.
+**Reason:** The response contains a `quality` dict (e.g., `data_gap_hours`, `is_stale`). If `is_stale` is true, the agent must inform the user that the iPhone has not sampled data recently before hallucinating health conclusions based on missing data.
 
 ### 2. Prefer Daily Aggregates
 **Rule:** If asked "How were my steps this week?" do NOT call `/api/v1/metrics/steps`. You MUST call `GET /api/v1/metrics/steps/daily`.
@@ -16,6 +16,7 @@ When designing an AI Agent (e.g., using LangChain, OpenAI Function Calling, or M
 ### 3. Metric Contracts
 *   The only supported metrics are exactly: `steps`, `active_calories`, `body_weight`, `heart_rate`, `sleep`.
 *   Averages are returned for weight/heart rate, while strict sums are returned for steps/calories.
+*   **NOTE:** Due to categorizing enums, `sleep` is completely unsupported by the `/daily` rollup endpoint. You MUST use the raw `/metrics/sleep` endpoint and intersect the interval timestamps yourself using external code.
 
 ### 4. Bounding
 By default, standard metrics queries pull `limit_days=30`. Pass this query parameter securely if the user asks for "last month" vs "the last 3 days".

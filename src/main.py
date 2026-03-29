@@ -186,16 +186,16 @@ def get_metrics_history(metric: str, limit_days: int = 30, db: Session = Depends
 @app.get("/api/v1/metrics/{metric}/daily")
 def get_metrics_daily_rollup(metric: str, limit_days: int = 30, db: Session = Depends(get_db)):
     """Agent access: Returns highly condensed daily aggregated averages/sums for LLM inference."""
-    allowed_metrics = ["steps", "active_calories", "body_weight", "heart_rate", "sleep"]
+    allowed_metrics = ["steps", "active_calories", "body_weight", "heart_rate"]
     if metric not in allowed_metrics:
-        raise HTTPException(status_code=400, detail=f"Unsupported metric: {metric}")
+        raise HTTPException(status_code=400, detail=f"Unsupported daily metric: {metric}. Note: sleep is categorical and cannot be summed cleanly in SQL.")
         
     cutoff_time = datetime.now(timezone.utc) - timedelta(days=limit_days)
     
     # SQLite string slicing mapping YYYY-MM-DD
     date_grp = func.substr(models.MetricSample.start_time, 1, 10).label('day')
     
-    if metric in ['body_weight', 'heart_rate', 'sleep']:
+    if metric in ['body_weight', 'heart_rate']:
         agg_val = func.round(func.avg(models.MetricSample.value), 2)
     else:
         agg_val = func.sum(models.MetricSample.value)
@@ -245,18 +245,18 @@ def get_health_summary(days: int = 90, db: Session = Depends(get_db)):
     
     freshness = get_freshness_metadata(db)
     
-    sync_gap_hours = None
-    if freshness.get('last_synced_at'):
+    data_gap_hours = None
+    if freshness.get('last_sample_at'):
         try:
             # Safely handle native ISO formatting differences (+00:00 vs Z)
-            dt_str = freshness['last_synced_at'].replace('Z', '+00:00')
-            last_sync = datetime.fromisoformat(dt_str)
+            dt_str = freshness['last_sample_at'].replace('Z', '+00:00')
+            last_sample = datetime.fromisoformat(dt_str)
             # Ensure we operate entirely in UTC bounds
             now = datetime.now(timezone.utc)
-            if last_sync.tzinfo is None:
-                last_sync = last_sync.replace(tzinfo=timezone.utc)
-            gap = (now - last_sync).total_seconds() / 3600.0
-            sync_gap_hours = round(max(0, gap), 1)
+            if last_sample.tzinfo is None:
+                last_sample = last_sample.replace(tzinfo=timezone.utc)
+            gap = (now - last_sample).total_seconds() / 3600.0
+            data_gap_hours = round(max(0, gap), 1)
         except Exception:
             pass
     
@@ -283,8 +283,8 @@ def get_health_summary(days: int = 90, db: Session = Depends(get_db)):
         "window_days": days,
         "freshness": freshness,
         "quality": {
-            "sync_gap_hours": sync_gap_hours,
-            "is_stale": (sync_gap_hours is not None and sync_gap_hours > 24)
+            "data_gap_hours": data_gap_hours,
+            "is_stale": (data_gap_hours is not None and data_gap_hours > 24)
         },
         "summary": {
             "average_daily_steps": average_daily_steps,
